@@ -259,13 +259,16 @@ function saveStoredData(user, data, syncCloud = true) {
 
   if (syncCloud && isCloudActive && db) {
     db.collection("habits").doc(user).set({
+      user: user,
+      name: PROFILES[user].name,
       missions: JSON.stringify(data),
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    }).catch(err => {
-      console.error("클라우드 저장 실패:", err);
+    }, { merge: true }).catch(err => {
+      console.error("클라우드 미션 저장 실패:", err);
     });
   }
 }
+
 
 function listenToCloudUpdates(user) {
   if (!isCloudActive || !db) return;
@@ -561,9 +564,18 @@ function manualSaveMissions(user) {
   const name = PROFILES[user].name;
   const data = getStoredData(user);
   saveStoredData(user, data, true);
+
+  if (typeof window.calculateAutoScore === 'function') {
+    window.calculateAutoScore(user);
+  }
+  if (typeof window.saveRewardToFirebase === 'function') {
+    window.saveRewardToFirebase();
+  }
+
   renderMissions(user);
-  alert(`[${name}] 설정한 모든 미션이 클라우드와 기기에 안전하게 저장되었습니다! 💾☁️`);
+  alert(`[${name}] 미션, 체크 현황 및 포인트가 클라우드와 기기에 안전하게 저장되었습니다! 💾☁️`);
 }
+
 
 function openRewardModal(user) {
   const activeIdx = PROFILES[user].activeDayIndex;
@@ -638,7 +650,7 @@ function executeCheckReset(user) {
   saveStoredData(user, data, true);
   renderMissions(user);
 
-  // 👉 체크 초기화 시에는 포인트를 깎지 않고, 주간 요일 달성 기록만 리셋하여 다음 주에 새 점수를 얻을 수 있게 합니다.
+  // 체크 초기화 시 누적 포인트는 유지하고 주간 달성 기록만 초기화 후 DB 저장
   if (typeof window.resetWeeklyEarnedFlags === 'function') {
     window.resetWeeklyEarnedFlags(user);
   }
