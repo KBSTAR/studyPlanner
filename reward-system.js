@@ -516,3 +516,16 @@ window.addEventListener('load', () => {
     calculateAutoScore('hojun');
   }, 300);
 });
+
+// 일요일 주간 정산 버튼 클릭 시 현재 포인트 및 누적포인트를 DB에 저장
+function settleWeeklyScore(childKey) {
+  const childName = childKey === 'hochan' ? '윤호찬' : '윤호준';
+  calculateAutoScore(childKey);
+  saveRewardToFirebase();
+
+  const pts = rewardData[childKey]?.cumulativePoint || 0;
+  alert(`🏆 [${childName}] 주간 포인트가 정산되어 DB에 저장되었습니다!\n현재 누적 포인트: ${Number(pts).toLocaleString()} P`);
+}
+
+window.settleWeeklyScore = settleWeeklyScore;
+window.saveRewardToFirebase = saveRewardToFirebase;
