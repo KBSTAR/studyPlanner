@@ -317,12 +317,24 @@ function switchDay(user, index) {
 
   renderMissions(user);
 
-  // 👉 일요일(인덱스 6) 탭일 때만 미션 하단 체크 초기화 버튼 표시
+  // 일요일(인덱스 6) 탭일 때만 미션 하단 체크 초기화 버튼 표시
   const sundayResetArea = document.getElementById(`sundayCheckResetArea-${user}`);
   if (sundayResetArea) {
     sundayResetArea.style.display = (index === 6) ? 'block' : 'none';
   }
+
+  // 해당 요일을 눌렀을 때 미션 및 포인트 상태 DB 저장
+  const currentData = getStoredData(user);
+  saveStoredData(user, currentData, true);
+
+  if (typeof window.calculateAutoScore === 'function') {
+    window.calculateAutoScore(user);
+  }
+  if (typeof window.saveRewardToFirebase === 'function') {
+    window.saveRewardToFirebase();
+  }
 }
+
 
 function getIncompleteWeekdayMissions(user) {
   const data = getStoredData(user);
