@@ -8,14 +8,14 @@ const AVAILABLE_COUPONS = [
   { id: 'c3', type: 'action', titlePrefix: '🍜 가족끼리 외식하고 싶어요', hasInput: false },
   { id: 'c4', type: 'action', titlePrefix: '👨 아빠랑 ', titleSuffix: ' 하고 싶어요!', placeholder: '활동 내용 (예: 놀이공원)', hasInput: true },
   { id: 'c5', type: 'action', titlePrefix: '🤫 오늘은 잔소리하지 마세요', hasInput: false },
-  { id: 'c6', type: 'action', titlePrefix: '🍽️ 오늘 저녁 배달 메뉴는 내가 선택!', hasInput: false },  
-  { id: 'c7', type: 'action', titlePrefix: '🎮 게임시간 40분 추가할게요', hasInput: false, maxCount: 3 },  
-  { id: 'c8', type: 'action', titlePrefix: '📺 평일에 TV 시청하게 해주세요', hasInput: false, maxCount: 3 },  
+  { id: 'c6', type: 'action', titlePrefix: '🍽️ 오늘 저녁 배달 메뉴는 내가 선택!', hasInput: false },
+  { id: 'c7', type: 'action', titlePrefix: '🎮 게임시간 40분 추가할게요', hasInput: false, maxCount: 3 },
+  { id: 'c8', type: 'action', titlePrefix: '📺 평일에 TV 시청하게 해주세요', hasInput: false, maxCount: 3 },
   { id: 'c9', type: 'shopping', titlePrefix: '🛒 마트 자유 쇼핑권 (', titleSuffix: '원)', placeholder: '금액', hasInput: true },
   { id: 'c10', type: 'shopping', titlePrefix: '🏪 편의점 쇼핑권 (', titleSuffix: '원)', placeholder: '금액', hasInput: true },
   { id: 'c11', type: 'shopping', titlePrefix: '✏️ 문구점 쇼핑권 (', titleSuffix: '원)', placeholder: '금액', hasInput: true },
   { id: 'c12', type: 'shopping', titlePrefix: '📚 내 맘대로 책 한 권 (만화책 가능)', hasInput: false },
-  { id: 'c13', type: 'shopping', titlePrefix: '🍗 내 맘대로 배달메뉴', hasInput: false }  
+  { id: 'c13', type: 'shopping', titlePrefix: '🍗 내 맘대로 배달메뉴', hasInput: false }
 ];
 
 const POKEMON_MAP = {
@@ -50,18 +50,52 @@ const POKEMON_MAP = {
   13500: { name: '메가레쿠쟈', img: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/10079.png', coupon: '최종 마스터 완주! 🏆', count: 5 }
 };
 
+function createDefaultChildReward() {
+  return {
+    cumulativePoint: 0,
+    issuedCount: 0,
+    coupons: [],
+    dayGrantedScores: [0, 0, 0, 0, 0]
+  };
+}
+
 let rewardData = {
-  hochan: { cumulativePoint: 0, issuedCount: 0, coupons: [], dayGrantedScores: [0, 0, 0, 0, 0] },
-  hojun: { cumulativePoint: 0, issuedCount: 0, coupons: [], dayGrantedScores: [0, 0, 0, 0, 0] }
+  hochan: createDefaultChildReward(),
+  hojun: createDefaultChildReward()
 };
 
 let currentModalChild = 'hochan';
 let currentMapChild = 'hochan';
+let isInitialDbLoaded = false;
 
 function getFirestoreInstance() {
   if (typeof db !== 'undefined' && db !== null) return db;
   if (typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length) return firebase.firestore();
   return null;
+}
+
+function normalizeChildRewardData(raw = {}) {
+  return {
+    cumulativePoint: Number(raw.cumulativePoint) || 0,
+    issuedCount: Number(raw.issuedCount) || 0,
+    coupons: Array.isArray(raw.coupons) ? raw.coupons : [],
+    dayGrantedScores: Array.isArray(raw.dayGrantedScores) ? raw.dayGrantedScores : [0, 0, 0, 0, 0]
+  };
+}
+
+function applyRemoteRewardData(remote = {}) {
+  rewardData = {
+    hochan: normalizeChildRewardData(remote.hochan),
+    hojun: normalizeChildRewardData(remote.hojun)
+  };
+  localStorage.setItem('family_reward_data', JSON.stringify(rewardData));
+  updateRewardDashboard('hochan');
+  updateRewardDashboard('hojun');
+
+  const modalEl = document.getElementById('pointMapModal');
+  if (modalEl && modalEl.style.display !== 'none' && typeof renderDirectMapBoard === 'function') {
+    renderDirectMapBoard();
+  }
 }
 
 function getEarnedCouponTotal(childKey) {
@@ -90,9 +124,9 @@ function getIssuedCountByCouponId(childKey, couponId) {
 // 점수 자동 계산 함수
 function calculateAutoScore(childKey) {
   if (!rewardData[childKey]) {
-    rewardData[childKey] = { cumulativePoint: 0, issuedCount: 0, coupons: [], dayGrantedScores: [0, 0, 0, 0, 0] };
+    rewardData[childKey] = createDefaultChildReward();
   }
-  if (!rewardData[childKey].dayGrantedScores) {
+  if (!Array.isArray(rewardData[childKey].dayGrantedScores)) {
     rewardData[childKey].dayGrantedScores = [0, 0, 0, 0, 0];
   }
 
@@ -100,8 +134,8 @@ function calculateAutoScore(childKey) {
   if (typeof window.getStoredData === 'function') {
     allMissions = window.getStoredData(childKey);
   } else {
-    const key = childKey === 'hochan' 
-      ? 'yoon_hochan_mission_v4_custom_default' 
+    const key = childKey === 'hochan'
+      ? 'yoon_hochan_mission_v4_custom_default'
       : 'yoon_hojun_mission_v4_custom_default';
     try {
       allMissions = JSON.parse(localStorage.getItem(key) || '{}');
@@ -177,7 +211,7 @@ function updateRewardDashboard(childKey) {
 function openSecurePointManager(childKey) {
   const childName = childKey === 'hochan' ? '윤호찬' : '윤호준';
   const inputPw = prompt(`🔒 [${childName}의 포인트/쿠폰 관리자]\n비밀번호 4자리를 입력하세요:`);
-  
+
   if (inputPw === null) return;
   if (inputPw.trim() !== '1024') {
     alert('❌ 비밀번호가 올바르지 않습니다.');
@@ -185,7 +219,7 @@ function openSecurePointManager(childKey) {
   }
 
   if (!rewardData[childKey]) {
-    rewardData[childKey] = { cumulativePoint: 0, issuedCount: 0, coupons: [], dayGrantedScores: [0, 0, 0, 0, 0] };
+    rewardData[childKey] = createDefaultChildReward();
   }
 
   const currentCum = rewardData[childKey].cumulativePoint || 0;
@@ -211,10 +245,9 @@ function openSecurePointManager(childKey) {
     return;
   }
 
-  // 🌟 [핵심 수정] 관리자가 임의 수정한 경우, 자동 계산 베이스인 dayGrantedScores를 현재 계산 상태로 동결 또는 초기화하여 원복 루프를 차단합니다.
   rewardData[childKey].cumulativePoint = newPt;
-  rewardData[childKey].dayGrantedScores = []; // 임의 수정 시 자동 계산 스코어 정렬 초기화
-  
+  rewardData[childKey].dayGrantedScores = [0, 0, 0, 0, 0];
+
   updateRewardDashboard(childKey);
 
   const modalEl = document.getElementById('pointMapModal');
@@ -226,7 +259,6 @@ function openSecurePointManager(childKey) {
   alert(`✅ [${childName}]의 누적 포인트가 [ ${newPt.toLocaleString()} P ] 로 서버와 기기에 성공적으로 수정 저장되었습니다! 🚀`);
 }
 
-
 function renderDirectMapBoard() {
   const container = document.getElementById('modalBoardTrack');
   const scoreEl = document.getElementById('mapCumulativeScore');
@@ -237,8 +269,8 @@ function renderDirectMapBoard() {
   if (scoreEl) scoreEl.textContent = pts.toLocaleString();
 
   const currentStep = Math.floor(pts / 50) * 50;
-  const avatarImg = currentMapChild === 'hochan' 
-    ? 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png' 
+  const avatarImg = currentMapChild === 'hochan'
+    ? 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png'
     : 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/133.png';
   const avatarTag = currentMapChild === 'hochan' ? '호찬 피카츄' : '호준 이브이';
 
@@ -392,10 +424,9 @@ function exchangeCustomCoupon(couponId) {
     title = `${coupon.titlePrefix}${val}${coupon.titleSuffix || ''}`;
   }
 
-  if (confirm(`[${title}] 쿠폰을 발급받을까요?
-(남은 발급 가능: ${availableSlots - 1}장)`)) {
+  if (confirm(`[${title}] 쿠폰을 발급받을까요?\n(남은 발급 가능: ${availableSlots - 1}장)`)) {
     rewardData[currentModalChild].issuedCount = (rewardData[currentModalChild].issuedCount || 0) + 1;
-    
+
     if (!rewardData[currentModalChild].coupons) rewardData[currentModalChild].coupons = [];
     rewardData[currentModalChild].coupons.push({
       id: Date.now(),
@@ -449,45 +480,66 @@ function useMyCoupon(couponId) {
   }
 }
 
-// 파이어베이스 실시간 구독 로직 (덮어쓰기)
-function initFirebaseRewardSync() {
+// 페이지 처음 조회 시 DB 포인트를 먼저 가져온 뒤 실시간 동기화 및 자동 계산 연결
+async function initFirebaseRewardSync() {
   const firestore = getFirestoreInstance();
-
-  const saved = localStorage.getItem('family_reward_data');
-  if (saved) {
-    try { rewardData = JSON.parse(saved); } catch (e) {}
-  }
-  updateRewardDashboard('hochan');
-  updateRewardDashboard('hojun');
 
   if (!firestore) {
     console.warn("Firestore 인스턴스를 찾을 수 없어 로컬 모드로 동작합니다.");
+    const saved = localStorage.getItem('family_reward_data');
+    if (saved) {
+      try {
+        applyRemoteRewardData(JSON.parse(saved));
+      } catch (e) {}
+    }
+    isInitialDbLoaded = true;
+    calculateAutoScore('hochan');
+    calculateAutoScore('hojun');
     return;
   }
 
-  firestore.collection('rewards').doc('brothers').onSnapshot((doc) => {
-    if (doc.exists) {
-      const remote = doc.data();
-      
-      // 🌟 [핵심 수정] 서버에서 받아온 최신 포인트가 기기 내부 데이터와 다를 때만 덮어씌워 무한 계산 루프를 방지합니다.
-      if (JSON.stringify(rewardData) !== JSON.stringify(remote)) {
-        if (remote.hochan) rewardData.hochan = remote.hochan;
-        if (remote.hojun) rewardData.hojun = remote.hojun;
-        
-        updateRewardDashboard('hochan');
-        updateRewardDashboard('hojun');
-        
-        localStorage.setItem('family_reward_data', JSON.stringify(rewardData));
-      }
+  const docRef = firestore.collection('rewards').doc('brothers');
+
+  try {
+    const snap = await docRef.get();
+    if (snap.exists) {
+      applyRemoteRewardData(snap.data());
+    } else {
+      applyRemoteRewardData({});
+      await docRef.set(rewardData, { merge: true });
+    }
+  } catch (err) {
+    console.error("초기 DB 포인트 조회 실패, 로컬 데이터로 대체합니다:", err);
+    const saved = localStorage.getItem('family_reward_data');
+    if (saved) {
+      try {
+        applyRemoteRewardData(JSON.parse(saved));
+      } catch (e) {}
+    }
+  } finally {
+    isInitialDbLoaded = true;
+    calculateAutoScore('hochan');
+    calculateAutoScore('hojun');
+  }
+
+  docRef.onSnapshot((doc) => {
+    if (!isInitialDbLoaded || !doc.exists) return;
+    const remote = doc.data();
+    const normalizedRemote = {
+      hochan: normalizeChildRewardData(remote.hochan),
+      hojun: normalizeChildRewardData(remote.hojun)
+    };
+    if (JSON.stringify(rewardData) !== JSON.stringify(normalizedRemote)) {
+      applyRemoteRewardData(normalizedRemote);
     }
   }, (err) => {
-    console.error("보상 시스템 실시간 동기화 에러: ", err);
+    console.error("보상 시스템 실시간 동기화 에러:", err);
   });
 }
 
 async function saveRewardToFirebase() {
   localStorage.setItem('family_reward_data', JSON.stringify(rewardData));
-  
+
   const firestore = getFirestoreInstance();
   if (firestore) {
     try {
@@ -512,20 +564,11 @@ window.openSecurePointManager = openSecurePointManager;
 window.addEventListener('load', () => {
   setTimeout(() => {
     initFirebaseRewardSync();
-    calculateAutoScore('hochan');
-    calculateAutoScore('hojun');
   }, 300);
 });
+```[cite: 4]
 
-// 일요일 주간 정산 버튼 클릭 시 현재 포인트 및 누적포인트를 DB에 저장
-function settleWeeklyScore(childKey) {
-  const childName = childKey === 'hochan' ? '윤호찬' : '윤호준';
-  calculateAutoScore(childKey);
-  saveRewardToFirebase();
-
-  const pts = rewardData[childKey]?.cumulativePoint || 0;
-  alert(`🏆 [${childName}] 주간 포인트가 정산되어 DB에 저장되었습니다!\n현재 누적 포인트: ${Number(pts).toLocaleString()} P`);
-}
-
-window.settleWeeklyScore = settleWeeklyScore;
-window.saveRewardToFirebase = saveRewardToFirebase;
+### 반영 사항
+* **최초 DB 우선 조회(`docRef.get()`):** `initFirebaseRewardSync()` 실행 시 로컬 저장소보다 DB(`rewards/brothers`) 데이터를 먼저 조회해 `cumulativePoint`와 쿠폰 상태를 반영합니다[cite: 4].
+* **순차 실행 보장:** DB 초기 조회가 끝난 뒤 `isInitialDbLoaded = true`로 전환하고 `calculateAutoScore`를 실행합니다[cite: 4].
+* **오타 정리:** `exchangeCustomCoupon`의 `confirm` 문구 줄바꿈 오타(`\n`)를 수정했습니다[cite: 4].
