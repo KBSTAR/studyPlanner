@@ -14,7 +14,7 @@ const AVAILABLE_COUPONS = [
   { id: 'c9', type: 'shopping', titlePrefix: '🛒 마트 자유 쇼핑권 (', titleSuffix: '원)', placeholder: '금액', hasInput: true },
   { id: 'c10', type: 'shopping', titlePrefix: '🏪 편의점 쇼핑권 (', titleSuffix: '원)', placeholder: '금액', hasInput: true },
   { id: 'c11', type: 'shopping', titlePrefix: '✏️ 문구점 쇼핑권 (', titleSuffix: '원)', placeholder: '금액', hasInput: true },
-  { id: 'c12', type: 'shopping', titlePrefix: '📚 내 맘대로 책 한 권 (만화책 가능)', hasInput: false },
+  { id: 'c12', type: 'shopping', titlePrefix: '📚 내 맘대로 책 한 권 (만화책 가능)', hasInput: false, cost: 3 },
   { id: 'c13', type: 'shopping', titlePrefix: '🍗 내 맘대로 배달메뉴', hasInput: false }
 ];
 
@@ -352,22 +352,24 @@ function renderCouponStore() {
   }
 
   const createHtml = (c) => {
+    const couponCost = c.cost || 1;
     const issuedOfThis = getIssuedCountByCouponId(currentModalChild, c.id);
     const isExceededLimit = c.maxCount && issuedOfThis >= c.maxCount;
-    const canIssue = availableSlots > 0 && !isExceededLimit;
+    const canIssue = availableSlots >= couponCost && !isExceededLimit;
 
-    let buttonText = '쿠폰 1장으로 발급하기';
+    let buttonText = `쿠폰 ${couponCost}장으로 발급하기`;
     if (isExceededLimit) {
       buttonText = `발급 완료 (${c.maxCount}/${c.maxCount}장)`;
-    } else if (availableSlots <= 0) {
-      buttonText = '발급 가능 수량 없음';
+    } else if (availableSlots < couponCost) {
+      buttonText = availableSlots <= 0 ? '발급 가능 수량 없음' : `쿠폰 ${couponCost}장 필요 (보유 ${availableSlots}장)`;
     } else if (c.maxCount) {
-      buttonText = `쿠폰 1장으로 발급하기 (${issuedOfThis}/${c.maxCount})`;
+      buttonText = `쿠폰 ${couponCost}장으로 발급하기 (${issuedOfThis}/${c.maxCount})`;
     }
 
     return `
       <div class="coupon-card-item ${c.type === 'shopping' ? 'shopping' : ''}">
         <span class="coupon-tag">${c.type === 'shopping' ? '🛍️ 쇼핑' : '✨ 소원'}</span>
+        ${couponCost > 1 ? `<span class="coupon-tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b; margin-left:4px;">🎟️ ${couponCost}장 필요</span>` : ''}
         ${c.maxCount ? `<span class="coupon-tag" style="background:#fee2e2; color:#b91c1c; border-color:#f87171; margin-left:4px;">최대 ${c.maxCount}개</span>` : ''}
         <div class="coupon-title-area">
           ${c.titlePrefix}
@@ -386,13 +388,14 @@ function renderCouponStore() {
 }
 
 async function exchangeCustomCoupon(couponId) {
-  const availableSlots = getAvailableCouponSlots(currentModalChild);
-  if (availableSlots <= 0) {
-    return alert('포인트맵에서 획득한 발급 가능 쿠폰이 없습니다! 미션을 완료해 포인트맵의 포켓몬을 만나보세요! 🚀');
-  }
-
   const coupon = AVAILABLE_COUPONS.find(c => c.id === couponId);
   if (!coupon) return;
+
+  const couponCost = coupon.cost || 1;
+  const availableSlots = getAvailableCouponSlots(currentModalChild);
+  if (availableSlots < couponCost) {
+    return alert(`이 쿠폰을 발급하려면 쿠폰 ${couponCost}장이 필요해요! (현재 발급 가능: ${availableSlots}장) 🚀`);
+  }
 
   if (coupon.maxCount) {
     const issuedOfThis = getIssuedCountByCouponId(currentModalChild, coupon.id);
@@ -408,8 +411,8 @@ async function exchangeCustomCoupon(couponId) {
     title = `${coupon.titlePrefix}${val}${coupon.titleSuffix || ''}`;
   }
 
-  if (confirm(`[${title}] 쿠폰을 발급받을까요?\n(남은 발급 가능: ${availableSlots - 1}장)`)) {
-    rewardData[currentModalChild].issuedCount = (rewardData[currentModalChild].issuedCount || 0) + 1;
+  if (confirm(`[${title}] 쿠폰을 발급받을까요?\n(차감: ${couponCost}장 / 남은 발급 가능: ${availableSlots - couponCost}장)`)) {
+    rewardData[currentModalChild].issuedCount = (rewardData[currentModalChild].issuedCount || 0) + couponCost;
 
     if (!rewardData[currentModalChild].coupons) rewardData[currentModalChild].coupons = [];
     rewardData[currentModalChild].coupons.push({
