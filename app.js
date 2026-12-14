@@ -14,19 +14,21 @@ let isCloudActive = false;
 // Firebase 초기화
 try {
   if (typeof firebase !== 'undefined' && firebaseConfig.apiKey && !firebaseConfig.apiKey.includes("여기에")) {
-    firebase.initializeApp(firebaseConfig);
+    if (!firebase.apps.length) {
+      firebase.initializeApp(firebaseConfig);
+    }
     db = firebase.firestore();
     isCloudActive = true;
     const statusEl = document.getElementById('cloudStatus');
     if (statusEl) statusEl.textContent = "☁️ 클라우드 실시간 연동 중";
   } else {
     const statusEl = document.getElementById('cloudStatus');
-    if (statusEl) statusEl.textContent = "💾 로컬 모드 (키 미입력)";
+    if (statusEl) statusEl.textContent = "⚠️ DB 미연결";
   }
 } catch (e) {
-  console.warn("Firebase 연동 오류. 로컬 저장소로 자동 전환합니다.", e);
+  console.warn("Firebase 연동 오류:", e);
   const statusEl = document.getElementById('cloudStatus');
-  if (statusEl) statusEl.textContent = "⚠️ 로컬 모드";
+  if (statusEl) statusEl.textContent = "⚠️ DB 연동 오류";
 }
 
 const DAY_NAMES = ["월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"];
@@ -113,27 +115,25 @@ const ENGLISH_HOJUN = [
 const PROFILES = {
   hochan: {
     name: "윤호찬",
-    storageKey: "yoon_hochan_mission_v4_custom_default",
-    lockKey: "yoon_hochan_is_locked",
     isLocked: true,
     activeDayIndex: 0,
     emojis: DAY_EMOJIS_HOCHAN,
     themeClass: "active-hochan",
     numClass: "num-hochan",
     englishList: ENGLISH_HOCHAN,
-    cachedData: null
+    cachedData: createInitialMissions(),
+    isCloudLoaded: false
   },
   hojun: {
     name: "윤호준",
-    storageKey: "yoon_hojun_mission_v4_custom_default",
-    lockKey: "yoon_hojun_is_locked",
     isLocked: true,
     activeDayIndex: 0,
     emojis: DAY_EMOJIS_HOJUN,
     themeClass: "active-hojun",
     numClass: "num-hojun",
     englishList: ENGLISH_HOJUN,
-    cachedData: null
+    cachedData: createInitialMissions(),
+    isCloudLoaded: false
   }
 };
 
@@ -146,7 +146,7 @@ function updateClock() {
   const date = now.getDate();
   const dayIndex = now.getDay();
   const dayKor = ['일', '월', '화', '수', '목', '금', '토'][dayIndex];
-  
+
   const dateEl = document.getElementById('currentDate');
   if (dateEl) {
     dateEl.textContent = `${year}년 ${month}월 ${date}일 (${dayKor})`;
@@ -169,12 +169,6 @@ function updateClock() {
   });
 }
 
-function initLockState(user) {
-  const savedState = localStorage.getItem(PROFILES[user].lockKey);
-  PROFILES[user].isLocked = savedState !== null ? JSON.parse(savedState) : true;
-  updateLockButtonUI(user);
-}
-
 function updateLockButtonUI(user) {
   const lockBtn = document.getElementById(`lockBtn-${user}`);
   if (!lockBtn) return;
@@ -190,7 +184,7 @@ function updateLockButtonUI(user) {
   }
 }
 
-function toggleMissionLock(user) {
+async function toggleMissionLock(user) {
   const profile = PROFILES[user];
   if (profile.isLocked) {
     const pwd = prompt(`[${profile.name}] 미션 수정을 위해 비밀번호 4자리를 입력해주세요:`);
@@ -198,103 +192,106 @@ function toggleMissionLock(user) {
 
     if (pwd === ADMIN_PASSWORD) {
       profile.isLocked = false;
-      localStorage.setItem(profile.lockKey, JSON.stringify(false));
       updateLockButtonUI(user);
       renderMissions(user);
-      alert(`[${profile.name}] 잠금이 해제되었습니다. 미션을 자유롭게 수정할 수 있습니다! ✍️`);
+      await saveStoredDataAsync(user, getStoredData(user), true);
+      alert(`[${profile.name}] 잠금이 해제되었습니다. 모든 기기에 편집 상태가 반영됩니다! ✍️`);
     } else {
       alert("비밀번호가 일치하지 않습니다.");
     }
   } else {
     profile.isLocked = true;
-    localStorage.setItem(profile.lockKey, JSON.stringify(true));
     updateLockButtonUI(user);
     renderMissions(user);
-    alert(`[${profile.name}] 미션이 안전하게 잠겼습니다! 🔒`);
-  }
-}
-
-// 체크박스 클릭 처리 (포인트 즉시 갱신 연동)
-function toggleMissionCheck(child, dayIdx, missionIdx) {
-  if (!window.missionData[child] || !window.missionData[child][dayIdx]) return;
-  
-  const mission = window.missionData[child][dayIdx][missionIdx];
-  mission.done = !mission.done;
-
-  // 1. 화면 체크리스트 다시 그리기
-  renderMissions(child);
-  
-  // 2. 로컬 저장 및 Firebase 전송
-  saveMissionsToLocal();
-  syncMissionsToFirebase(child);
-
-  // 3. 👉 [가장 중요] 포인트 계산 함수 즉시 강제 호출
-  if (typeof window.calculateAutoScore === 'function') {
-    window.calculateAutoScore(child);
+    await saveStoredDataAsync(user, getStoredData(user), true);
+    alert(`[${profile.name}] 미션이 안전하게 잠겼습니다! (모든 기기 동일 적용) 🔒`);
   }
 }
 
 function getStoredData(user) {
-  if (PROFILES[user].cachedData) {
-    return PROFILES[user].cachedData;
+  if (!PROFILES[user].cachedData) {
+    PROFILES[user].cachedData = createInitialMissions();
   }
-  const key = PROFILES[user].storageKey;
-  const data = localStorage.getItem(key);
-  if (data) {
-    try {
-      PROFILES[user].cachedData = JSON.parse(data);
-      return PROFILES[user].cachedData;
-    } catch (e) {
-      console.warn("로컬 데이터 파싱 오류", e);
-    }
-  }
-  const initial = createInitialMissions();
-  saveStoredData(user, initial, false);
-  return initial;
+  return PROFILES[user].cachedData;
 }
 
 function saveStoredData(user, data, syncCloud = true) {
   PROFILES[user].cachedData = data;
-  localStorage.setItem(PROFILES[user].storageKey, JSON.stringify(data));
-
   if (syncCloud && isCloudActive && db) {
     db.collection("habits").doc(user).set({
-      user: user,
-      name: PROFILES[user].name,
       missions: JSON.stringify(data),
+      isLocked: Boolean(PROFILES[user].isLocked),
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true }).catch(err => {
-      console.error("클라우드 미션 저장 실패:", err);
+      console.error("클라우드 저장 실패:", err);
     });
   }
 }
 
+function saveStoredDataAsync(user, data, syncCloud = true) {
+  PROFILES[user].cachedData = data;
+  if (syncCloud && isCloudActive && db) {
+    return db.collection("habits").doc(user).set({
+      missions: JSON.stringify(data),
+      isLocked: Boolean(PROFILES[user].isLocked),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(err => {
+      console.error("클라우드 저장 실패:", err);
+    });
+  }
+  return Promise.resolve();
+}
 
 function listenToCloudUpdates(user) {
-  if (!isCloudActive || !db) return;
+  if (!isCloudActive || !db) {
+    updateLockButtonUI(user);
+    renderMissions(user);
+    return;
+  }
 
   db.collection("habits").doc(user).onSnapshot(doc => {
-    if (doc.exists && doc.data().missions) {
-      try {
-        const cloudMissions = JSON.parse(doc.data().missions);
-        PROFILES[user].cachedData = cloudMissions;
-        localStorage.setItem(PROFILES[user].storageKey, JSON.stringify(cloudMissions));
-        
-        const activeElement = document.activeElement;
-        const listEl = document.getElementById(`missionList-${user}`);
-        const isTypingInside = activeElement && 
-                               activeElement.classList.contains('mission-input') && 
-                               listEl && listEl.contains(activeElement);
-        
-        if (!isTypingInside) {
-          renderMissions(user);
+    const profile = PROFILES[user];
+
+    if (doc.exists) {
+      const docData = doc.data() || {};
+
+      if (typeof docData.isLocked === 'boolean') {
+        profile.isLocked = docData.isLocked;
+        updateLockButtonUI(user);
+      }
+
+      if (docData.missions) {
+        try {
+          const cloudMissions = JSON.parse(docData.missions);
+          profile.cachedData = cloudMissions;
+        } catch (e) {
+          console.error("클라우드 미션 파싱 에러:", e);
         }
-      } catch (e) {
-        console.error("클라우드 파싱 에러:", e);
+      }
+
+      profile.isCloudLoaded = true;
+
+      const activeElement = document.activeElement;
+      const listEl = document.getElementById(`missionList-${user}`);
+      const isTypingInside = activeElement &&
+                             activeElement.classList.contains('mission-input') &&
+                             listEl && listEl.contains(activeElement);
+
+      if (!isTypingInside) {
+        renderMissions(user);
+      }
+
+      if (typeof window.calculateAutoScore === 'function') {
+        window.calculateAutoScore(user);
       }
     } else {
-      const initial = getStoredData(user);
-      saveStoredData(user, initial, true);
+      const initial = createInitialMissions();
+      profile.cachedData = initial;
+      profile.isLocked = true;
+      profile.isCloudLoaded = true;
+      updateLockButtonUI(user);
+      renderMissions(user);
+      saveStoredDataAsync(user, initial, true);
     }
   }, err => {
     console.error("클라우드 동기화 실패:", err);
@@ -303,7 +300,7 @@ function listenToCloudUpdates(user) {
 
 function switchDay(user, index) {
   PROFILES[user].activeDayIndex = index;
-  
+
   const tabButtons = document.querySelectorAll(`#tabs-${user} .day-tab-btn`);
   tabButtons.forEach((tab, i) => {
     tab.classList.toggle(PROFILES[user].themeClass, i === index);
@@ -317,24 +314,11 @@ function switchDay(user, index) {
 
   renderMissions(user);
 
-  // 일요일(인덱스 6) 탭일 때만 미션 하단 체크 초기화 버튼 표시
   const sundayResetArea = document.getElementById(`sundayCheckResetArea-${user}`);
   if (sundayResetArea) {
     sundayResetArea.style.display = (index === 6) ? 'block' : 'none';
   }
-
-  // 해당 요일을 눌렀을 때 미션 및 포인트 상태 DB 저장
-  const currentData = getStoredData(user);
-  saveStoredData(user, currentData, true);
-
-  if (typeof window.calculateAutoScore === 'function') {
-    window.calculateAutoScore(user);
-  }
-  if (typeof window.saveRewardToFirebase === 'function') {
-    window.saveRewardToFirebase();
-  }
 }
-
 
 function getIncompleteWeekdayMissions(user) {
   const data = getStoredData(user);
@@ -387,7 +371,7 @@ function renderMissions(user) {
     input.className = 'mission-input';
     input.value = itemData.text;
     input.placeholder = `미션 ${i + 1} (비워둘 수 있어요)`;
-    
+
     if (profile.isLocked) {
       input.disabled = true;
     }
@@ -407,8 +391,7 @@ function renderMissions(user) {
 
     listContainer.appendChild(itemDiv);
   }
-  
-  // 👉 [추가] 일요일(인덱스 6)일 경우, 기본 5가지 미션 바로 밑 & 보충 미션 바로 위에 초기화 버튼 삽입
+
   if (activeIdx === 6) {
     const sundayResetWrap = document.createElement('div');
     sundayResetWrap.className = 'sunday-reset-wrapper';
@@ -419,8 +402,7 @@ function renderMissions(user) {
     `;
     listContainer.appendChild(sundayResetWrap);
   }
-  
-  // 주말(토, 일) 보충 미션 렌더링 영역
+
   if (activeIdx === 5 || activeIdx === 6) {
     const incompleteMissions = getIncompleteWeekdayMissions(user);
 
@@ -485,25 +467,24 @@ function handleTextChange(user, itemIndex, newText, syncCloud = false) {
   const activeIdx = PROFILES[user].activeDayIndex;
   if (!data[activeIdx]) data[activeIdx] = [];
   if (!data[activeIdx][itemIndex]) data[activeIdx][itemIndex] = { text: '', checked: false };
-  
+
   data[activeIdx][itemIndex].text = newText;
   saveStoredData(user, data, syncCloud);
 }
 
-function handleCheckChange(user, itemIndex, isChecked) {
+async function handleCheckChange(user, itemIndex, isChecked) {
   const data = getStoredData(user);
   const activeIdx = PROFILES[user].activeDayIndex;
   if (!data[activeIdx]) data[activeIdx] = [];
   if (!data[activeIdx][itemIndex]) data[activeIdx][itemIndex] = { text: '', checked: false };
 
   data[activeIdx][itemIndex].checked = isChecked;
-  saveStoredData(user, data, true);
-  
+  await saveStoredDataAsync(user, data, true);
+
   renderMissions(user);
 
-  // 👉 포인트 자동 계산 호출 추가
   if (typeof window.calculateAutoScore === 'function') {
-    window.calculateAutoScore(user);
+    await window.calculateAutoScore(user);
   }
 
   const checkStatus = getCompletedCount(user);
@@ -511,7 +492,6 @@ function handleCheckChange(user, itemIndex, isChecked) {
     openRewardModal(user);
   }
 }
-
 
 function getCompletedCount(user) {
   const data = getStoredData(user);
@@ -536,16 +516,15 @@ function getCompletedCount(user) {
   return { count, total };
 }
 
-function handleCarryoverCheckChange(user, originDay, itemIndex, isChecked) {
+async function handleCarryoverCheckChange(user, originDay, itemIndex, isChecked) {
   const data = getStoredData(user);
   if (data[originDay] && data[originDay][itemIndex]) {
     data[originDay][itemIndex].checked = isChecked;
-    saveStoredData(user, data, true);
+    await saveStoredDataAsync(user, data, true);
     renderMissions(user);
 
-    // 👉 포인트 자동 계산 호출 추가
     if (typeof window.calculateAutoScore === 'function') {
-      window.calculateAutoScore(user);
+      await window.calculateAutoScore(user);
     }
 
     const checkStatus = getCompletedCount(user);
@@ -572,22 +551,13 @@ function updateProgress(user, count, total) {
   }
 }
 
-function manualSaveMissions(user) {
+async function manualSaveMissions(user) {
   const name = PROFILES[user].name;
   const data = getStoredData(user);
-  saveStoredData(user, data, true);
-
-  if (typeof window.calculateAutoScore === 'function') {
-    window.calculateAutoScore(user);
-  }
-  if (typeof window.saveRewardToFirebase === 'function') {
-    window.saveRewardToFirebase();
-  }
-
+  await saveStoredDataAsync(user, data, true);
   renderMissions(user);
-  alert(`[${name}] 미션, 체크 현황 및 포인트가 클라우드와 기기에 안전하게 저장되었습니다! 💾☁️`);
+  alert(`[${name}] 설정한 모든 미션과 잠금 상태가 클라우드 DB에 저장되었습니다! ☁️`);
 }
-
 
 function openRewardModal(user) {
   const activeIdx = PROFILES[user].activeDayIndex;
@@ -650,7 +620,7 @@ function handleSecureReset(user) {
   }
 }
 
-function executeCheckReset(user) {
+async function executeCheckReset(user) {
   const data = getStoredData(user);
   for (let day = 0; day < 7; day++) {
     if (data[day]) {
@@ -659,12 +629,11 @@ function executeCheckReset(user) {
       });
     }
   }
-  saveStoredData(user, data, true);
+  await saveStoredDataAsync(user, data, true);
   renderMissions(user);
 
-  // 체크 초기화 시 누적 포인트는 유지하고 주간 달성 기록만 초기화 후 DB 저장
   if (typeof window.resetWeeklyEarnedFlags === 'function') {
-    window.resetWeeklyEarnedFlags(user);
+    await window.resetWeeklyEarnedFlags(user);
   }
 }
 
@@ -684,8 +653,8 @@ function initApp() {
   const dayOfWeek = new Date().getDay();
   const mappedIndex = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
 
-  initLockState('hochan');
-  initLockState('hojun');
+  updateLockButtonUI('hochan');
+  updateLockButtonUI('hojun');
 
   switchDay('hochan', mappedIndex);
   switchDay('hojun', mappedIndex);
@@ -694,7 +663,6 @@ function initApp() {
   listenToCloudUpdates('hojun');
 }
 
-// 문서 로드 완료 후 실행
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', initApp);
 } else {
