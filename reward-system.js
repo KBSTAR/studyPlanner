@@ -108,7 +108,6 @@ function getIssuedCountByCouponId(childKey, couponId) {
   return list.filter(c => c.couponId === couponId).length;
 }
 
-// DB에 저장된 최신 데이터를 기준으로 주간 미션 포인트 자동 계산 후 DB 저장
 async function calculateAutoScore(childKey) {
   if (!isRewardDocLoaded) return;
 
@@ -189,7 +188,6 @@ function updateRewardDashboard(childKey) {
   }
 }
 
-// 관리자 직접 누적 포인트 수정 (DB 직접 저장)
 async function openSecurePointManager(childKey) {
   const childName = childKey === 'hochan' ? '윤호찬' : '윤호준';
   const inputPw = prompt(`🔒 [${childName}의 포인트/쿠폰 관리자]\n비밀번호 4자리를 입력하세요:`);
@@ -466,7 +464,6 @@ async function useMyCoupon(couponId) {
   }
 }
 
-// Firestore 실시간 구독 (로컬 저장소 미사용, DB가 기준)
 function initFirebaseRewardSync() {
   const firestore = getFirestoreInstance();
   updateRewardDashboard('hochan');
